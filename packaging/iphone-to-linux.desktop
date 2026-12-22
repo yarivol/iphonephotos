@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=iPhone to Linux
+Comment=Export photos and videos from iPhone over USB
+Comment[ru]=Экспорт фото и видео с iPhone по USB
+Exec=iphone-to-linux
+Icon=iphone-to-linux
+Categories=Graphics;Photography;
+Terminal=false

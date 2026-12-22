@@ -1,0 +1,124 @@
+name: build
+
+on:
+  push:
+    branches: [master]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  PYTHON_VERSION: "3.12"
+  PYINSTALLER: pyinstaller==6.22.3
+  PYTHONUTF8: "1"
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+      - run: pip install -r requirements.txt ${{ env.PYINSTALLER }}
+      - name: Тесты
+        run: |
+          python tests/test_pipeline.py
+          if ($LASTEXITCODE) { exit 1 }
+          python tests/test_fatal_path.py
+          if ($LASTEXITCODE) { exit 1 }
+      - name: Сборка exe
+        run: pyinstaller --noconfirm packaging/app.spec
+      - name: Пробный запуск
+        run: |
+          $p = Start-Process dist\iPhoneToWindows.exe --smoke-test -PassThru
+          if (-not $p.WaitForExit(120000)) { $p.Kill(); throw "программа не завершилась" }
+          $log = "$env:LOCALAPPDATA\iPhoneToWindows"
+          if (Test-Path "$log\error.log") { Get-Content "$log\error.log"; throw "есть error.log" }
+          if (-not (Test-Path "$log\app.log")) { throw "нет app.log: программа не дошла до запуска" }
+          if ($p.ExitCode) { throw "код выхода $($p.ExitCode)" }
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows
+          path: dist/iPhoneToWindows.exe
+          if-no-files-found: error
+
+  linux:
+    runs-on: ubuntu-22.04 # старая glibc, чтобы сборка запускалась и на не самых новых дистрибутивах
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+      - name: Системные библиотеки
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq xvfb imagemagick fonts-noto-core libegl1 libgl1 libdbus-1-3 \
+            libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 \
+            libxcb-randr0 libxcb-render-util0 libxcb-shape0 libxcb-xinerama0 libxcb-xkb1
+      - run: pip install -r requirements.txt ${{ env.PYINSTALLER }}
+      - name: Тесты
+        run: |
+          python tests/test_pipeline.py
+          python tests/test_fatal_path.py
+          QT_QPA_PLATFORM=offscreen python tests/render_screens.py shots
+      - name: Сборка
+        run: |
+          pyinstaller --noconfirm packaging/app.spec
+          bash packaging/build_appimage.sh
+      - name: Пробный запуск AppImage
+        run: |
+          APPIMAGE_EXTRACT_AND_RUN=1 xvfb-run -a -s "-screen 0 1280x860x24" bash packaging/smoke_linux.sh \
+            dist/iPhoneToLinux-x86_64.AppImage shots/linux_appimage.png
+      - name: Пробный запуск tar.gz в чистых Debian 12 и Fedora
+        run: |
+          docker run --rm -v "$PWD:/src:ro" debian:12 bash -c '
+            apt-get update -q >/dev/null && apt-get install -yq xvfb libegl1 libgl1 libfontconfig1 libdbus-1-3 fonts-dejavu-core >/dev/null 2>&1
+            tar xzf /src/dist/iPhoneToLinux-x86_64.tar.gz -C /tmp && cd /tmp &&
+            xvfb-run -a bash /src/packaging/smoke_linux.sh /tmp/iphone-to-linux/iphone-to-linux'
+          docker run --rm -v "$PWD:/src:ro" fedora:latest bash -c '
+            dnf install -yq xorg-x11-server-Xvfb xorg-x11-xauth mesa-libEGL mesa-libGL fontconfig dbus-libs dejavu-sans-fonts tar gzip >/dev/null 2>&1
+            tar xzf /src/dist/iPhoneToLinux-x86_64.tar.gz -C /tmp && cd /tmp &&
+            xvfb-run -a bash /src/packaging/smoke_linux.sh /tmp/iphone-to-linux/iphone-to-linux'
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linux
+          path: |
+            dist/iPhoneToLinux-x86_64.AppImage
+            dist/iPhoneToLinux-x86_64.tar.gz
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: linux-screenshots
+          path: shots
+          retention-days: 7
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [windows, linux]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: "{windows,linux}"
+          merge-multiple: true
+          path: files
+      - name: Публикация
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "v$(sed -n 's/^__version__ = "\(.*\)"/\1/p' app/__init__.py)" = "$GITHUB_REF_NAME"
+          cd files
+          sha256sum iPhoneTo* > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "${GITHUB_REF_NAME#v}" \
+            --notes-file ../packaging/release_notes.md iPhoneTo* SHA256SUMS.txt
