@@ -13,6 +13,11 @@ a = Analysis(
     pathex=[str(ROOT)],
     excludes=["tkinter", "IPython", "jedi", "matplotlib", "numpy", "pytest"],
 )
+if not WINDOWS:
+    # Эти библиотеки есть в любом настольном Linux, а их старые копии конфликтуют с системными
+    # настройками шрифтов и видеодрайверами на новых дистрибутивах.
+    SYSTEM_LIBS = ("libfontconfig.so", "libfreetype.so", "libstdc++.so", "libgcc_s.so")
+    a.binaries = [b for b in a.binaries if not Path(b[0]).name.startswith(SYSTEM_LIBS)]
 pyz = PYZ(a.pure)
 
 if WINDOWS:
