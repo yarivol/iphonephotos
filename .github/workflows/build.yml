@@ -18,6 +18,7 @@ env:
 jobs:
   windows:
     runs-on: windows-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -49,6 +50,7 @@ jobs:
 
   linux:
     runs-on: ubuntu-22.04 # старая glibc, чтобы сборка запускалась и на не самых новых дистрибутивах
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -76,13 +78,15 @@ jobs:
           APPIMAGE_EXTRACT_AND_RUN=1 xvfb-run -a -s "-screen 0 1280x860x24" bash packaging/smoke_linux.sh \
             dist/iPhoneToLinux-x86_64.AppImage shots/linux_appimage.png
       - name: Пробный запуск tar.gz в чистых Debian 12 и Fedora
+        timeout-minutes: 10
+        # --init обязателен: xvfb-run зависает, если он первый процесс контейнера
         run: |
-          docker run --rm -v "$PWD:/src:ro" debian:12 bash -c '
-            apt-get update -q >/dev/null && apt-get install -yq xvfb libegl1 libgl1 libfontconfig1 libdbus-1-3 fonts-dejavu-core >/dev/null 2>&1
+          timeout 300 docker run --rm --init -v "$PWD:/src:ro" debian:12 bash -c '
+            apt-get update -q >/dev/null && apt-get install -yq xvfb libegl1 libgl1 libfontconfig1 libdbus-1-3 fonts-dejavu-core >/dev/null
             tar xzf /src/dist/iPhoneToLinux-x86_64.tar.gz -C /tmp && cd /tmp &&
             xvfb-run -a bash /src/packaging/smoke_linux.sh /tmp/iphone-to-linux/iphone-to-linux'
-          docker run --rm -v "$PWD:/src:ro" fedora:latest bash -c '
-            dnf install -yq xorg-x11-server-Xvfb xorg-x11-xauth mesa-libEGL mesa-libGL fontconfig dbus-libs dejavu-sans-fonts tar gzip >/dev/null 2>&1
+          timeout 300 docker run --rm --init -v "$PWD:/src:ro" fedora:latest bash -c '
+            dnf install -yq xorg-x11-server-Xvfb xorg-x11-xauth mesa-libEGL mesa-libGL fontconfig dbus-libs dejavu-sans-fonts tar gzip >/dev/null
             tar xzf /src/dist/iPhoneToLinux-x86_64.tar.gz -C /tmp && cd /tmp &&
             xvfb-run -a bash /src/packaging/smoke_linux.sh /tmp/iphone-to-linux/iphone-to-linux'
       - uses: actions/upload-artifact@v7
